@@ -12,7 +12,7 @@
 ## 1. TODO
 
 - Kết quả `python -m pytest -q tests` tại `src/av/`:
-  `24 passed` (vượt qua toàn bộ 7 TODO bắt buộc và 2 test Bonus `oru_reupdate`).
+  `24 passed in 0.55s` (vượt qua toàn bộ 7 TODO bắt buộc và 2 test Bonus `oru_reupdate`).
 - TODO khó nhất và lỗi dễ mắc: **`TODO 4 (associate)`** và **`TODO 3 (mahalanobis_cost)`**. Ở `TODO 4`, nếu lọc các cặp vượt `max_cost` *sau* khi gọi `linear_sum_assignment` thay vì thay bằng `INF_COST` *trước* khi giải, thuật toán Hungarian sẽ hy sinh số cặp ghép hợp lệ tối đa ở các ma trận sát biên (như `[[0.49, 0.51], [0.0, 0.49]]` với `max_cost = 0.5`). Ở `TODO 3`, cần giải trực tiếp `np.linalg.solve(S, y)` theo từng cặp `(P_i, R_j)` và xử lý trường hợp đầu vào rỗng `(0, D)` hoặc `(T, 0)` để không phát sinh lỗi broadcast.
 
 ---
@@ -42,7 +42,7 @@
 | 2.0 | `σa 2 · σR×1` | 0.4778 | 37.50 | 2.5970 | `σa 4 · σR×2` | 0.6102 | 7.25 | 0.9393 |
 | 4.0 | `σa 4 · σR×1` | 0.5196 | 57.25 | 2.4530 | `σa 8 · σR×2` | 0.6056 | 10.75 | 0.8498 |
 
-  - **Giải thích:** Trong bộ lọc Kalman thuần không có gate ở trạng thái dừng, nhân cả $\sigma_a$ và $\sigma_R$ lên $k = 2$ lần (tức nhân $Q$ và $R$ lên $k^2 = 4$ lần) giữ nguyên hệ số khuếch đại $K = P H^T (H P H^T + R)^{-1}$ nên quỹ đạo ước lượng không đổi, còn hiệp phương sai sai lệch $S$ tăng 4 lần khiến $\text{NIS} = y^T S^{-1} y$ giảm đi khoảng $k^2$ lần. Tuy nhiên trong tracker AV, **cổng Mahalanobis dùng ngưỡng cố định $d^2 = y^T S^{-1} y \le 9.21$** (đồng thời phương sai vận tốc khởi tạo $P_{vv} = 100 I$ không nhân theo $k^2$). Khi $S$ tăng ~4 lần, bán kính cổng trong không gian mét nở ra ~2 lần; nhờ đó bộ lọc giữ được các phép đo khi xe máy lượn mạnh, cắt giảm mạnh `IDSW` (`58.25 → 11.00`, `37.50 → 7.25`) và kéo **cả HOTA tăng mạnh lẫn NIS giảm sâu** dù tỉ lệ $\sigma_a / \sigma_R$ giữ nguyên.
+- **Giải thích:** Trong bộ lọc Kalman thuần không có gate ở trạng thái dừng, nhân cả $\sigma_a$ và $\sigma_R$ lên $k = 2$ lần (tức nhân $Q$ và $R$ lên $k^2 = 4$ lần) giữ nguyên hệ số khuếch đại $K = P H^T (H P H^T + R)^{-1}$ nên quỹ đạo ước lượng không đổi, còn hiệp phương sai sai lệch $S$ tăng 4 lần khiến $\text{NIS} = y^T S^{-1} y$ giảm đi khoảng $k^2$ lần. Tuy nhiên trong tracker AV, **cổng Mahalanobis dùng ngưỡng cố định $d^2 = y^T S^{-1} y \le 9.21$** (đồng thời phương sai vận tốc khởi tạo $P_{vv} = 100 I$ không nhân theo $k^2$). Khi $S$ tăng ~4 lần, bán kính cổng trong không gian mét nở ra ~2 lần; nhờ đó bộ lọc giữ được các phép đo khi xe máy lượn mạnh, cắt giảm mạnh `IDSW` (`58.25 → 11.00`, `37.50 → 7.25`) và kéo **cả HOTA tăng mạnh lẫn NIS giảm sâu** dù tỉ lệ $\sigma_a / \sigma_R$ giữ nguyên.
 
 - **Đối chiếu dự đoán ban đầu:**
   - **Đúng** ở cơ chế nền: cấu hình mặc định thực sự `overconfident` (`NIS_mean = 2.5892`), gây rớt gate hàng loạt (`IDSW eval = 50.00`).
@@ -70,7 +70,7 @@
   - Trên `eval, normal` (1 tầng Mahalanobis), Hungarian chỉ nhỉnh hơn greedy `+0.0007` HOTA (`0.6215` vs `0.6208`, `IDSW` `5.50` vs `5.75`, `IDF1` bằng nhau `0.6948`).
   - Trên `eval, dense`, Hungarian tăng `+0.0041` HOTA (`0.5496` vs `0.5455`) và giảm mạnh `IDSW` từ `14.50` xuống `9.25` (`-5.25`).
   - **Lý do định lượng (đo trực tiếp số ứng viên qua gate mỗi hàng trên 4 seed tuning):** Ở `normal`, trung bình chỉ có **`0.83` ứng viên/hàng** với **`91.7%`** số hàng có `≤ 1` ứng viên (chỉ `8.3%` có `≥ 2` ứng viên cạnh tranh) — khi mỗi hàng chỉ có 0 hoặc 1 lựa chọn, greedy và Hungarian cho cùng nghiệm. Sang `dense`, tỷ lệ hàng có `≥ 2` ứng viên tăng lên **`12.5%`** (trung bình `0.89`), lúc đó tối ưu tổng chi phí toàn cục của Hungarian giải quyết xung đột giữa các xe máy gần nhau tốt hơn greedy.
-- **Mật độ `dense` có đổi kết luận không?** **Có.** Trên `eval, normal`, Mahalanobis + ByteTrack thắng `Euclid 2 m + ByteTrack` (`0.6402` vs `0.6325`). Nhưng trên `eval, dense`, **`Euclid 2 m · Hungarian · 2 tầng` đạt HOTA `0.5739` và IDF1 `0.6625`, vượt ngược Mahalanobis + ByteTrack (`0.5613` và `0.6485`)**, đồng thời giảm một nửa `FP` (`10.75` vs `20.25`) và giữ `AssA` cao hơn rõ rệt (`0.6364` vs `0.5832`). Nguyên nhân là bộ nhiễu `σa 8 · σR×3` làm cổng Mahalanobis quá rộng khi có 16 xe máy sát nhau và nhiều bụi nước: tầng 2 dễ hút nhầm nhiễu hoặc xe máy kế cận, trong khi cổng cứng 2 m của Euclid chặn triệt để các ghép nối quá xa.
+- **Mật độ `dense` có đổi kết luận không (và đối chiếu dự đoán)?** **Có.** Dự đoán ban đầu đúng ở hai điểm chính (`+ ByteTrack 2 tầng` nhảy mạnh nhất trên `normal`, và Hungarian chỉ nhỉnh hơn greedy rõ hơn ở `dense`), nhưng **sai** ở nhận định Mahalanobis giữ lợi thế trước `Euclid 2 m`: trên `eval, normal`, Mahalanobis + ByteTrack thắng `Euclid 2 m + ByteTrack` (`0.6402` vs `0.6325`), còn trên `eval, dense`, **`Euclid 2 m · Hungarian · 2 tầng` đạt HOTA `0.5739` và IDF1 `0.6625`, vượt ngược Mahalanobis + ByteTrack (`0.5613` và `0.6485`)**, đồng thời giảm một nửa `FP` (`10.75` vs `20.25`) và giữ `AssA` cao hơn rõ rệt (`0.6364` vs `0.5832`). Nguyên nhân là bộ nhiễu `σa 8 · σR×3` làm cổng Mahalanobis quá rộng khi có 16 xe máy sát nhau và nhiều bụi nước: tầng 2 dễ hút nhầm nhiễu hoặc xe máy kế cận, trong khi cổng cứng 2 m của Euclid chặn triệt để các ghép nối quá xa.
 
 ---
 
@@ -160,7 +160,7 @@ Hai ví dụ rõ nét trong số liệu AV nơi **MOTA** và **IDF1 / HOTA** k�
 # Nhánh phụ
 
 Hoàn thiện toàn bộ nhánh **Robot** trong cùng kho với cùng MSSV `2A202603534` (`tuning = [681094, 489843, 407583, 279745]`, `eval = [997905, 839507, 956154, 943399]`):
-- Unit test tại `src/robot/`: `27 passed` (8 TODO bắt buộc + Bonus `reid_lookup`).
+- Unit test tại `src/robot/`: `27 passed in 0.59s` (8 TODO bắt buộc + Bonus `reid_lookup`).
 - Kiểm chứng tái lập `python verify.py --mssv 2A202603534 --rerun` trong `src/robot/`: **0 FAIL**.
 
 ## 2. Bộ lọc · thí nghiệm A (Robot)
@@ -215,7 +215,7 @@ Hoàn thiện toàn bộ nhánh **Robot** trong cùng kho với cùng MSSV `2A20
 | `reid-600` (`reid_memory=600`) | **0.4830** | **0.4353** | **0.5143** | **0.4519** | **0.6146** | **0.5477** | **61.25** | **111.25** | **0.7036** |
 | Chênh lệch | `+0.0781` | `+0.0810` | **`+0.0983`** | **`+0.0807`** | **`+0.1704`** | **`+0.1453`** | **`-32.50`** | **`-39.50`** | `+0.0064` |
 
-  - **Soi trường hợp hai người mặc giống nhau (*lookalike*):** Kiểm toán chi tiết 4 seed tuning (`normal`) với `reid_memory = 600` cho thấy `reid_lookup` khớp từ gallery tổng cộng **`225` lần**, trong đó **`195/225` (`86.7%`) khôi phục đúng cùng một người** (kéo tổng `reentry_30plus` từ `188` xuống còn `76`, giảm `59.6%`). Tuy nhiên, đúng như cảnh báo giả thuyết, xảy ra **`4` ca ghép nhầm giữa cặp mặc giống nhau** `(person 0, person 1)` ở seed `681094` tại `t = 37.8 s` (`#16` của người 0 gán sang người 1), `t = 40.0 s` (`#31` của người 1 gán sang người 0), `t = 52.0 s` (`#31`: `1→0`) và `t = 54.9 s` (`#16`: `0→1`), cùng `26` ca nhiễu khác. Nguyên nhân là hai vector mẫu của cặp `twins` chỉ cách nhau $1 - 1/\sqrt{1 + 0.45^2} \approx 0.088$, nhỏ hơn ngưỡng `reid_dist = 0.15`. Dù vậy, tỷ lệ cứu đúng `86.7%` áp đảo hoàn toàn `4` ca nhầm `lookalike`, tạo bước nhảy lớn `+0.0983` HOTA và `+0.1704` IDF1 trên `eval normal` (trong khi MOTA gần như đứng yên `+0.0064` — thêm một bằng chứng sắc nét cho sự khác biệt giữa MOTA và HOTA/IDF1).
+- **Soi trường hợp hai người mặc giống nhau (*lookalike*):** Kiểm toán chi tiết 4 seed tuning (`normal`) với `reid_memory = 600` cho thấy `reid_lookup` khớp từ gallery tổng cộng **`225` lần**, trong đó **`195/225` (`86.7%`) khôi phục đúng cùng một người** (kéo tổng `reentry_30plus` từ `188` xuống còn `76`, giảm `59.6%`). Tuy nhiên, đúng như cảnh báo giả thuyết, xảy ra **`4` ca ghép nhầm giữa cặp mặc giống nhau** `(person 0, person 1)` ở seed `681094` tại `t = 37.8 s` (`#16` của người 0 gán sang người 1), `t = 40.0 s` (`#31` của người 1 gán sang người 0), `t = 52.0 s` (`#31`: `1→0`) và `t = 54.9 s` (`#16`: `0→1`), cùng `26` ca nhiễu khác. Nguyên nhân là hai vector mẫu của cặp `twins` chỉ cách nhau $1 - 1/\sqrt{1 + 0.45^2} \approx 0.088$, nhỏ hơn ngưỡng `reid_dist = 0.15`. Dù vậy, tỷ lệ cứu đúng `86.7%` áp đảo hoàn toàn `4` ca nhầm `lookalike`, tạo bước nhảy lớn `+0.0983` HOTA và `+0.1704` IDF1 trên `eval normal` (trong khi MOTA gần như đứng yên `+0.0064` — thêm một bằng chứng sắc nét cho sự khác biệt giữa MOTA và HOTA/IDF1).
 
 ## So sánh hai nhánh (AV vs Robot)
 
