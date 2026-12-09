@@ -40,8 +40,19 @@ def kf_predict(x, P, dt, sigma_a):
         ``(x_pred, P_pred)``, mảng mới (không sửa ``x``, ``P`` đầu vào).
     """
     # >>> TODO 1
-    # Viết lời giải của bạn ở đây.
-    raise NotImplementedError("TODO 1")
+    x_arr = np.asarray(x, dtype=float)
+    P_arr = np.asarray(P, dtype=float)
+    n = x_arr.shape[0] // 2
+    eye_n = np.eye(n, dtype=float)
+    F = np.block([[eye_n, dt * eye_n], [np.zeros((n, n), dtype=float), eye_n]])
+    sig = np.broadcast_to(np.asarray(sigma_a, dtype=float), (n,))
+    # Ma trận nhiễu gia tốc trắng rời rạc G và hiệp phương sai quá trình Q
+    G = np.vstack([0.5 * (dt ** 2) * eye_n, dt * eye_n])
+    Q = G @ np.diag(sig ** 2) @ G.T
+    x_pred = F @ x_arr
+    P_pred = F @ P_arr @ F.T + Q
+    P_pred = 0.5 * (P_pred + P_pred.T)
+    return x_pred, P_pred
     # <<< TODO 1
 
 
@@ -58,8 +69,22 @@ def kf_update(x, P, z, R, H):
         ``(x_new, P_new, nis)``.
     """
     # >>> TODO 2
-    # Viết lời giải của bạn ở đây.
-    raise NotImplementedError("TODO 2")
+    x_arr = np.asarray(x, dtype=float)
+    P_arr = np.asarray(P, dtype=float)
+    z_arr = np.asarray(z, dtype=float)
+    R_arr = np.asarray(R, dtype=float)
+    H_arr = np.asarray(H, dtype=float)
+    # Sai lệch dự đoán (innovation) và hiệp phương sai S
+    y = z_arr - H_arr @ x_arr
+    S = H_arr @ P_arr @ H_arr.T + R_arr
+    K = np.linalg.solve(S.T, (P_arr @ H_arr.T).T).T
+    x_new = x_arr + K @ y
+    # Công thức Joseph đảm bảo P đối xứng, xác định dương
+    i_kh = np.eye(x_arr.shape[0], dtype=float) - K @ H_arr
+    P_new = i_kh @ P_arr @ i_kh.T + K @ R_arr @ K.T
+    P_new = 0.5 * (P_new + P_new.T)
+    nis = float(y @ np.linalg.solve(S, y))
+    return x_new, P_new, nis
     # <<< TODO 2
 
 
@@ -76,8 +101,21 @@ def iou_cost(track_boxes, det_boxes, min_iou=0.2):
         (T, D) cost.
     """
     # >>> TODO 3
-    # Viết lời giải của bạn ở đây.
-    raise NotImplementedError("TODO 3")
+    tb = np.asarray(track_boxes, dtype=float).reshape(-1, 4)
+    db = np.asarray(det_boxes, dtype=float).reshape(-1, 4)
+    n_tracks, n_dets = tb.shape[0], db.shape[0]
+    if n_tracks == 0 or n_dets == 0:
+        return np.zeros((n_tracks, n_dets), dtype=float)
+    x1 = np.maximum(tb[:, None, 0], db[None, :, 0])
+    y1 = np.maximum(tb[:, None, 1], db[None, :, 1])
+    x2 = np.minimum(tb[:, None, 2], db[None, :, 2])
+    y2 = np.minimum(tb[:, None, 3], db[None, :, 3])
+    inter = np.maximum(0.0, x2 - x1) * np.maximum(0.0, y2 - y1)
+    area_t = np.maximum(0.0, tb[:, 2] - tb[:, 0]) * np.maximum(0.0, tb[:, 3] - tb[:, 1])
+    area_d = np.maximum(0.0, db[:, 2] - db[:, 0]) * np.maximum(0.0, db[:, 3] - db[:, 1])
+    union = area_t[:, None] + area_d[None, :] - inter
+    iou = np.where(union > 0.0, inter / np.where(union > 0.0, union, 1.0), 0.0)
+    return np.where(iou >= min_iou, 1.0 - iou, INF_COST)
     # <<< TODO 3
 
 
@@ -98,8 +136,36 @@ def associate(cost, method="hungarian", max_cost=INF_COST / 2):
     """
     from day23_common.assign import linear_sum_assignment
     # >>> TODO 4
-    # Viết lời giải của bạn ở đây.
-    raise NotImplementedError("TODO 4")
+    C = np.asarray(cost, dtype=float)
+    n_rows, n_cols = C.shape
+    if n_rows == 0 or n_cols == 0:
+        return [], list(range(n_rows)), list(range(n_cols))
+    if method == "hungarian":
+        # Gán INF_COST cho ô vượt gate trước khi giải Hungarian để tối đa số cặp hợp lệ
+        gated = np.where(C <= max_cost, C, INF_COST)
+        rows, cols = linear_sum_assignment(gated)
+        matches = [(int(r), int(c)) for r, c in zip(rows, cols) if C[r, c] <= max_cost]
+        matches.sort(key=lambda pair: pair[0])
+    elif method == "greedy":
+        valid_r, valid_c = np.nonzero(C <= max_cost)
+        order = np.argsort(C[valid_r, valid_c], kind="mergesort")
+        used_r: set[int] = set()
+        used_c: set[int] = set()
+        matches = []
+        for idx in order:
+            r, c = int(valid_r[idx]), int(valid_c[idx])
+            if r not in used_r and c not in used_c:
+                matches.append((r, c))
+                used_r.add(r)
+                used_c.add(c)
+        matches.sort(key=lambda pair: pair[0])
+    else:
+        raise ValueError(f"Phương pháp gán không hợp lệ: {method!r}")
+    matched_r = {r for r, _ in matches}
+    matched_c = {c for _, c in matches}
+    unmatched_rows = [r for r in range(n_rows) if r not in matched_r]
+    unmatched_cols = [c for c in range(n_cols) if c not in matched_c]
+    return matches, unmatched_rows, unmatched_cols
     # <<< TODO 4
 
 
@@ -116,8 +182,18 @@ def lifecycle_step(track, matched, n_init=3, max_age=30):
       track "confirmed" bị xoá khi ``time_since_update > max_age``.
     """
     # >>> TODO 5
-    # Viết lời giải của bạn ở đây.
-    raise NotImplementedError("TODO 5")
+    if matched:
+        track["hits"] += 1
+        track["time_since_update"] = 0
+        if track["state"] == "tentative" and track["hits"] >= n_init:
+            track["state"] = "confirmed"
+    else:
+        track["time_since_update"] += 1
+        if track["state"] == "tentative":
+            track["state"] = "deleted"
+        elif track["state"] == "confirmed" and track["time_since_update"] > max_age:
+            track["state"] = "deleted"
+    return track
     # <<< TODO 5
 
 
@@ -141,8 +217,33 @@ def two_stage_associate(cost_fn, track_idx, det_scores, high=0.6, low=0.1, metho
         trong list con); ``matches`` là list ``(track, det)``.
     """
     # >>> TODO 6
-    # Viết lời giải của bạn ở đây.
-    raise NotImplementedError("TODO 6")
+    tracks = [int(i) for i in track_idx]
+    scores = np.asarray(det_scores, dtype=float)
+    high_dets = [int(j) for j in range(len(scores)) if scores[j] >= high]
+    low_dets = [int(j) for j in range(len(scores)) if low <= scores[j] < high]
+
+    # Tầng 1: ghép với detection điểm cao
+    if tracks and high_dets:
+        m1_loc, ur1, uc1 = associate(cost_fn(tracks, high_dets), method=method, max_cost=max_cost_1)
+        m1 = [(tracks[r], high_dets[c]) for r, c in m1_loc]
+        rem_tracks = [tracks[r] for r in ur1]
+        unmatched_high_dets = [high_dets[c] for c in uc1]
+    else:
+        m1 = []
+        rem_tracks = list(tracks)
+        unmatched_high_dets = list(high_dets)
+
+    # Tầng 2: track còn lại ghép với detection điểm thấp theo gate chặt hơn
+    if rem_tracks and low_dets:
+        m2_loc, ur2, _ = associate(cost_fn(rem_tracks, low_dets), method=method, max_cost=max_cost_2)
+        m2 = [(rem_tracks[r], low_dets[c]) for r, c in m2_loc]
+        unmatched_tracks = [rem_tracks[r] for r in ur2]
+    else:
+        m2 = []
+        unmatched_tracks = rem_tracks
+
+    matches = sorted(m1 + m2, key=lambda pair: pair[0])
+    return matches, unmatched_tracks, unmatched_high_dets
     # <<< TODO 6
 
 
@@ -160,8 +261,20 @@ def fuse_appearance(iou_c, track_emb, det_emb, proximity=0.5, app_thresh=0.25):
         iou_c: (T, D) cost từ TODO 3. track_emb: (T, E). det_emb: (D, E).
     """
     # >>> TODO 7
-    # Viết lời giải của bạn ở đây.
-    raise NotImplementedError("TODO 7")
+    iou_arr = np.asarray(iou_c, dtype=float)
+    n_tracks, n_dets = iou_arr.shape
+    if n_tracks == 0 or n_dets == 0:
+        return iou_arr.copy()
+    te = np.asarray(track_emb, dtype=float).reshape(n_tracks, -1)
+    de = np.asarray(det_emb, dtype=float).reshape(n_dets, -1)
+    te_n = te / np.maximum(np.linalg.norm(te, axis=1, keepdims=True), 1e-12)
+    de_n = de / np.maximum(np.linalg.norm(de, axis=1, keepdims=True), 1e-12)
+    d_app = np.clip(1.0 - te_n @ de_n.T, 0.0, 2.0)
+    # Luật BoT-SORT: loại ngoại hình khi khoảng cách ngoại hình hoặc khoảng cách box vượt ngưỡng
+    invalid_app = (d_app > app_thresh) | (iou_arr > proximity)
+    d_app_adj = np.where(invalid_app, 1.0, 0.5 * d_app)
+    fused = np.minimum(iou_arr, d_app_adj)
+    return np.where(iou_arr >= INF_COST, INF_COST, fused)
     # <<< TODO 7
 
 
@@ -172,8 +285,10 @@ def ema_update(track_emb, det_emb, alpha=0.9):
     kể cả lần đầu. (Thuộc TODO 7.)
     """
     # >>> TODO 7b
-    # Viết lời giải của bạn ở đây.
-    raise NotImplementedError("TODO 7b")
+    d = np.asarray(det_emb, dtype=float)
+    e = d.copy() if track_emb is None else alpha * np.asarray(track_emb, dtype=float) + (1.0 - alpha) * d
+    norm = float(np.linalg.norm(e))
+    return e / norm if norm > 0.0 else e
     # <<< TODO 7b
 
 
@@ -189,8 +304,12 @@ def cmc_warp(x, Hmat):
     hiệp phương sai theo phép biến đổi ảnh ước lượng từ feature; ở đây yaw lấy từ odometry.
     """
     # >>> TODO 8
-    # Viết lời giải của bạn ở đây.
-    raise NotImplementedError("TODO 8")
+    x_new = np.array(x, dtype=float, copy=True)
+    Hm = np.asarray(Hmat, dtype=float)
+    p = Hm @ np.array([x_new[0], x_new[1], 1.0], dtype=float)
+    x_new[0] = p[0] / p[2]
+    x_new[1] = p[1] / p[2]
+    return x_new
     # <<< TODO 8
 
 
@@ -204,6 +323,20 @@ def reid_lookup(gallery, det_emb, max_dist=0.15):
     Cảnh báo: hai người mặc giống nhau sẽ bị nhận nhầm. Đo cả IDSW lẫn HOTA trước khi kết luận.
     """
     # >>> BONUS
-    # Viết lời giải của bạn ở đây.
-    raise NotImplementedError("BONUS (không bắt buộc)")
+    if not gallery:
+        return None
+    d = np.asarray(det_emb, dtype=float)
+    d_norm = float(np.linalg.norm(d))
+    d_unit = d / d_norm if d_norm > 0.0 else d
+    best_id = None
+    best_dist = float("inf")
+    for tid, emb in gallery:
+        e = np.asarray(emb, dtype=float)
+        e_norm = float(np.linalg.norm(e))
+        e_unit = e / e_norm if e_norm > 0.0 else e
+        dist = 1.0 - float(np.dot(e_unit, d_unit))
+        if dist < best_dist:
+            best_dist = dist
+            best_id = tid
+    return best_id if best_dist <= max_dist else None
     # <<< BONUS
